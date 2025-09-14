@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Thỏ Phiêu Lưu Ký</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #333;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+        }
+        canvas {
+            background-color: #87CEEB;
+            display: block;
+            border-radius: 10px;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+        #ui-layer {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+        .touch-controls {
+            display: flex;
+            justify-content: space-between;
+            width: 100%;
+            padding: 20px;
+            box-sizing: border-box;
+            pointer-events: auto;
+        }
+        .touch-button {
+            width: 80px;
+            height: 80px;
+            background: rgba(0, 0, 0, 0.5);
+            color: white;
+            border: 2px solid white;
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 18px;
+            font-weight: bold;
+            user-select: none;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas"></canvas>
+    <div id="ui-layer">
+        <div></div>
+        <div class="touch-controls">
+            <div id="flipButton" class="touch-button">Đổi Hướng</div>
+            <div id="shootButton" class="touch-button">Bắn</div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = window.innerWidth > 800 ? 800 : window.innerWidth;
+        canvas.height = window.innerHeight > 600 ? 600 : window.innerHeight;
+
+        // Load ảnh
+        const bunnyImg = new Image();
+        bunnyImg.src = "https://i.postimg.cc/zGHj9sPL/20250913-220106.jpg"; // ảnh thỏ
+        const carrotImg = new Image();
+        carrotImg.src = "https://i.postimg.cc/rmMNRKyW/pngtree-cute-carrot-illustration-png-image-6134617.png"; // ảnh cà rốt
+        const monsterImg = new Image();
+        monsterImg.src = "https://i.postimg.cc/Vk12yFPj/anh-ran-chibi-cute-090748403.jpg"; // ảnh quái vật mới
+
+        // Trạng thái game
+        let level = 1, score = 0, gameOver = false, gameFrame = 0;
+        let gameSpeed = 6; // tốc độ nhanh hơn
+
+        // Thỏ
+        const bunny = {
+            x: 50, y: canvas.height / 2,
+            width: 60, height: 60,
+            velocityY: 0, gravity: 0.5,
+            jumpForce: 10, onSurface: false,
+            health: 50, maxHealth: 50, // máu giảm 1 nửa
+            draw() { ctx.drawImage(bunnyImg, this.x, this.y, this.width, this.height); },
+            update() {
+                this.velocityY += this.gravity;
+                this.y += this.velocityY;
+                this.onSurface = false;
+                if (this.y + this.height > canvas.height - 50) {
+                    this.y = canvas.height - 50 - this.height;
+                    this.velocityY = 0; this.onSurface = true;
+                }
+                if (this.y < 50) {
+                    this.y = 50; this.velocityY = 0; this.onSurface = true;
+                }
+                this.draw();
+            },
+            flipGravity() {
+                if (this.onSurface) {
+                    this.gravity *= -1;
+                    this.velocityY = this.gravity > 0 ? -this.jumpForce/2 : this.jumpForce/2;
+                }
+            }
+        };
+
+        // Mảng đối tượng
+        let bullets = [], monsters = [], carrots = [], obstacles = [];
+
+        class Bullet {
+            constructor() {
+                this.x = bunny.x + bunny.width;
+                this.y = bunny.y + bunny.height / 2;
+                this.width = 15; this.height = 5; this.speed = 7;
+            }
+            update() { this.x += this.speed; }
+            draw() { ctx.fillStyle = 'orange'; ctx.fillRect(this.x, this.y, this.width, this.height); }
+        }
+
+        class Entity {
+            constructor(y, isMonster, spawnOnTop) {
+                this.x = canvas.width; this.speed = gameSpeed + Math.random() * 2;
+                this.isMonster = isMonster; this.spawnOnTop = spawnOnTop;
+                if (this.isMonster) { this.width = 35; this.height = 35; }
+                else {
+                    this.obstacleType = Math.random() < 0.6 ? 'triangle' : 'block';
+                    if (this.obstacleType === 'triangle') { this.width = 40; this.height = 30; }
+                    else { this.width = 25; this.height = 60; }
+                }
+                if (spawnOnTop) this.y = y;
+                else this.y = y - this.height;
+            }
+            update() { this.x -= this.speed; }
+            draw() {
+                if (this.isMonster) {
+                    ctx.drawImage(monsterImg, this.x, this.y, this.width, this.height);
+                } else {
+                    ctx.fillStyle = '#636e72';
+                    ctx.beginPath();
+                    if (this.obstacleType === 'triangle') {
+                        if (this.spawnOnTop) {
+                            ctx.moveTo(this.x, this.y);
+                            ctx.lineTo(this.x+this.width, this.y);
+                            ctx.lineTo(this.x+this.width/2, this.y+this.height);
+                        } else {
+                            ctx.moveTo(this.x, this.y+this.height);
+                            ctx.lineTo(this.x+this.width/2, this.y);
+                            ctx.lineTo(this.x+this.width, this.y+this.height);
+                        }
+                    } else ctx.rect(this.x, this.y, this.width, this.height);
+                    ctx.closePath();
+                    ctx.fill();
+                }
+            }
+        }
+
+        class Carrot {
+            constructor(y, spawnOnTop) {
+                this.width = 30; this.height = 40;
+                this.x = canvas.width; this.speed = gameSpeed;
+                if (spawnOnTop) this.y = y + 10;
+                else this.y = y - this.height - 10;
+            }
+            update() { this.x -= this.speed; }
+            draw() { ctx.drawImage(carrotImg, this.x, this.y, this.width, this.height); }
+        }
+
+        function handleArrays(arr, type) {
+            for (let i = arr.length-1; i >= 0; i--) {
+                arr[i].update(); arr[i].draw();
+                if (type !== bullets && checkCollision(bunny, arr[i])) {
+                    if (type === monsters || type === obstacles) bunny.health -= (type === monsters ? 10 : 15);
+                    else if (type === carrots) { bunny.health = Math.min(bunny.maxHealth, bunny.health+10); score += 5; }
+                    arr.splice(i,1); continue;
+                }
+                if (arr[i] && (arr[i].x < -arr[i].width || arr[i].x > canvas.width)) arr.splice(i,1);
+            }
+        }
+
+        function handleBulletCollisions() {
+            for (let i = monsters.length-1; i>=0; i--) {
+                for (let j = bullets.length-1; j>=0; j--) {
+                    if (monsters[i] && bullets[j] && checkCollision(monsters[i], bullets[j])) {
+                        monsters.splice(i,1); bullets.splice(j,1); score += 10; break;
+                    }
+                }
+            }
+        }
+
+        function spawnEntities() {
+            const monsterRate = Math.max(50, 200 - level*15);
+            const obstacleRate = Math.max(80, 250 - level*15);
+            const carrotRate = 150;
+            const spawnOnTop = Math.random() < 0.5;
+            const yPos = spawnOnTop ? 50 : canvas.height - 50;
+            if (gameFrame % monsterRate === 0) monsters.push(new Entity(yPos, true, spawnOnTop));
+            if (gameFrame % obstacleRate === 0) obstacles.push(new Entity(yPos, false, spawnOnTop));
+            if (gameFrame % carrotRate === 0) carrots.push(new Carrot(yPos, spawnOnTop));
+        }
+
+        function checkCollision(a,b) {
+            return a.x < b.x+b.width && a.x+a.width > b.x && a.y < b.y+b.height && a.y+a.height > b.y;
+        }
+
+        function drawBackgroundAndUI() {
+            ctx.fillStyle = '#2ecc71';
+            ctx.fillRect(0,0,canvas.width,50);
+            ctx.fillRect(0,canvas.height-50,canvas.width,50);
+            ctx.fillStyle = 'grey'; ctx.fillRect(10,10,100,20);
+            ctx.fillStyle = 'red'; ctx.fillRect(10,10,(bunny.health/bunny.maxHealth)*100,20);
+            ctx.strokeStyle = 'white'; ctx.strokeRect(10,10,100,20);
+            ctx.fillStyle = 'white'; ctx.font = '20px Segoe UI';
+            ctx.fillText(`Level: ${level}`, 130, 26);
+            ctx.fillText(`Score: ${score}`, canvas.width-150, 26);
+        }
+
+        function handleGameOver() {
+            ctx.fillStyle = 'rgba(0,0,0,0.7)';
+            ctx.fillRect(0,0,canvas.width,canvas.height);
+            ctx.fillStyle = 'white'; ctx.font = '50px Segoe UI'; ctx.textAlign = 'center';
+            ctx.fillText('GAME OVER', canvas.width/2, canvas.height/2-40);
+            ctx.font = '24px Segoe UI'; ctx.fillText(`Điểm của bạn: ${score}`, canvas.width/2, canvas.height/2);
+            ctx.font = '20px Segoe UI'; ctx.fillText('Nhấn Enter hoặc chạm màn hình để chơi lại', canvas.width/2, canvas.height/2+40);
+            gameOver = true;
+        }
+
+        function animate() {
+            if (gameOver) return;
+            ctx.clearRect(0,0,canvas.width,canvas.height);
+            drawBackgroundAndUI(); bunny.update();
+            handleArrays(bullets, bullets); handleArrays(monsters, monsters);
+            handleArrays(obstacles, obstacles); handleArrays(carrots, carrots);
+            handleBulletCollisions(); spawnEntities();
+            if (score > level*100) { level++; gameSpeed += 0.2; if (level >= 9) gameSpeed += 0.5; }
+            if (bunny.health <= 0) handleGameOver();
+            gameFrame++; requestAnimationFrame(animate);
+        }
+
+        function restartGame() {
+            level = 1; score = 0; gameFrame = 0; gameSpeed = 6;
+            bunny.health = 50; bunny.y = canvas.height-50-bunny.height;
+            bunny.gravity = Math.abs(bunny.gravity);
+            monsters=[]; obstacles=[]; carrots=[]; bullets=[];
+            gameOver=false; animate();
+        }
+
+        window.addEventListener('keydown', e => {
+            if (e.code === 'Space' && !gameOver) bunny.flipGravity();
+            if (e.code === 'KeyX' && !gameOver) bullets.push(new Bullet());
+            if (e.code === 'Enter' && gameOver) restartGame();
+        });
+
+        document.getElementById('flipButton').addEventListener('touchstart', e=>{
+            e.preventDefault(); if (!gameOver) bunny.flipGravity();
+        });
+        document.getElementById('shootButton').addEventListener('touchstart', e=>{
+            e.preventDefault(); if (!gameOver) bullets.push(new Bullet());
+        });
+        canvas.addEventListener('touchstart', e=>{
+            e.preventDefault(); if (gameOver) restartGame();
+        });
+
+        animate();
+    </script>
+</body>
+</html>
